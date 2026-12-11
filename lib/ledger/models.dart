@@ -262,8 +262,17 @@ class LedgerCategory {
   final ExpensePurpose purpose;
   final int? customId;
   final bool visible;
+  static final Map<String, int> _builtinIndices = {
+    for (var i = 0; i < values.length; i++) values[i].name: i,
+  };
+  static final Map<String, LedgerCategory> _builtinByName = {
+    for (final category in values) category.name: category,
+  };
+
   int get index =>
-      customId == null ? values.indexOf(this) : values.length + customId!;
+      customId == null
+          ? (_builtinIndices[name] ?? -1)
+          : values.length + customId!;
 
   @override
   bool operator ==(Object other) =>
@@ -340,68 +349,191 @@ class LedgerEntry {
   factory LedgerEntry.fromMap(
     Map<String, Object?> row, {
     Iterable<LedgerCategory> categories = LedgerCategory.values,
+    Map<String, LedgerCategory>? categoryMap,
   }) {
-    final type = EntryType.values.byName(row['type'] as String);
+    final rawType = row['type'] as String;
+    final type =
+        rawType == 'expense'
+            ? EntryType.expense
+            : rawType == 'income'
+            ? EntryType.income
+            : EntryType.values.byName(rawType);
     final categoryName = row['category'] as String;
     final fallback =
         type == EntryType.income
             ? LedgerCategory.otherIncome
             : LedgerCategory.other;
-    return LedgerEntry(
-      id: row['id'] as int,
-      type: type,
-      amountMinor: row['amount_minor'] as int,
-      category: categories.firstWhere(
+    final LedgerCategory category;
+    if (categoryMap != null) {
+      category =
+          categoryMap[categoryName] ?? categoryMap[fallback.name] ?? fallback;
+    } else if (identical(categories, LedgerCategory.values)) {
+      category = LedgerCategory._builtinByName[categoryName] ?? fallback;
+    } else {
+      category = categories.firstWhere(
         (category) => category.name == categoryName,
         orElse:
             () => categories.firstWhere(
               (category) => category.name == fallback.name,
               orElse: () => fallback,
             ),
-      ),
+      );
+    }
+    return LedgerEntry(
+      id: row['id'] as int,
+      type: type,
+      amountMinor: row['amount_minor'] as int,
+      category: category,
       accountId: row['account_id'] as String,
-      occurredAt: DateTime.parse(row['occurred_at'] as String),
+      occurredAt: parseIsoDateTime(row['occurred_at'] as String),
       title: row['title'] as String,
       note: row['note'] as String,
     );
   }
 }
 
+int? _parseDigits(String text, int start, int count) {
+  var value = 0;
+  final end = start + count;
+  for (var i = start; i < end; i++) {
+    final d = text.codeUnitAt(i) - 0x30;
+    if (d < 0 || d > 9) return null;
+    value = value * 10 + d;
+  }
+  return value;
+}
+
+/// Fast zero-RegExp parser for canonical local ISO-8601 date/time strings
+/// (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS.mmm`, `YYYY-MM-DDTHH:MM:SS.mmmmmm`).
+/// Returns null when the input requires full `DateTime.tryParse` handling.
+DateTime? tryParseCanonicalLocalIsoDateTime(String text) {
+  final len = text.length;
+  if (len != 10 && len != 23 && len != 26) return null;
+  if (text.codeUnitAt(4) != 0x2D || text.codeUnitAt(7) != 0x2D) return null;
+  final year = _parseDigits(text, 0, 4);
+  final month = _parseDigits(text, 5, 2);
+  final day = _parseDigits(text, 8, 2);
+  if (year == null || month == null || day == null) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  if (len == 10) {
+    final dt = DateTime(year, month, day);
+    return dt.year == year && dt.month == month && dt.day == day ? dt : null;
+  }
+  if (text.codeUnitAt(10) != 0x54 ||
+      text.codeUnitAt(13) != 0x3A ||
+      text.codeUnitAt(16) != 0x3A ||
+      text.codeUnitAt(19) != 0x2E) {
+    return null;
+  }
+  final hour = _parseDigits(text, 11, 2);
+  final minute = _parseDigits(text, 14, 2);
+  final second = _parseDigits(text, 17, 2);
+  final millisecond = _parseDigits(text, 20, 3);
+  if (hour == null ||
+      minute == null ||
+      second == null ||
+      millisecond == null) {
+    return null;
+  }
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  var microsecond = 0;
+  if (len == 26) {
+    final us = _parseDigits(text, 23, 3);
+    if (us == null || us == 0) return null;
+    microsecond = us;
+  }
+  final dt = DateTime(
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+    millisecond,
+    microsecond,
+  );
+  return dt.year == year && dt.month == month && dt.day == day ? dt : null;
+}
+
+DateTime parseIsoDateTime(String text) =>
+    tryParseCanonicalLocalIsoDateTime(text) ?? DateTime.parse(text);
+
 const maxAmountMinor = 900000000000099;
+const _maxAmountMajor = maxAmountMinor ~/ 100;
 
 bool isValidAmountMinor(int value, {bool allowZero = false}) =>
     value >= (allowZero ? 0 : 1) && value <= maxAmountMinor;
 
 int? parseAmountMinor(String input) {
   final text = input.trim();
-  if (!RegExp(r'^\d+(?:\.\d{0,2})?$').hasMatch(text)) return null;
-  final parts = text.split('.');
-  final major = int.tryParse(parts.first);
-  if (major == null || major > maxAmountMinor ~/ 100) return null;
-  final fraction = parts.length == 2 ? parts[1].padRight(2, '0') : '00';
-  return major * 100 + int.parse(fraction);
+  final length = text.length;
+  if (length == 0) return null;
+  var i = 0;
+  var major = 0;
+  var majorDigits = 0;
+  while (i < length) {
+    final code = text.codeUnitAt(i);
+    if (code >= 0x30 && code <= 0x39) {
+      majorDigits++;
+      final digit = code - 0x30;
+      if (major > (_maxAmountMajor - digit) ~/ 10) return null;
+      major = major * 10 + digit;
+      i++;
+    } else {
+      break;
+    }
+  }
+  if (majorDigits == 0) return null;
+  var cents = 0;
+  if (i < length) {
+    if (text.codeUnitAt(i) != 0x2E) return null;
+    i++;
+    final remaining = length - i;
+    if (remaining > 2) return null;
+    if (remaining >= 1) {
+      final d1 = text.codeUnitAt(i) - 0x30;
+      if (d1 < 0 || d1 > 9) return null;
+      cents = d1 * 10;
+      if (remaining == 2) {
+        final d2 = text.codeUnitAt(i + 1) - 0x30;
+        if (d2 < 0 || d2 > 9) return null;
+        cents += d2;
+      }
+    }
+  }
+  return major * 100 + cents;
 }
 
 String money(int minor, {bool signed = false, String symbol = r'$'}) {
   final absolute = minor.abs();
-  final major = (absolute ~/ 100).toString().replaceAllMapped(
-    RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
-    (match) => '${match[1]},',
-  );
+  final majorRaw = (absolute ~/ 100).toString();
+  final String major;
+  final len = majorRaw.length;
+  if (len <= 3) {
+    major = majorRaw;
+  } else {
+    final buffer = StringBuffer();
+    var firstGroup = len % 3;
+    if (firstGroup == 0) firstGroup = 3;
+    buffer.write(majorRaw.substring(0, firstGroup));
+    for (var i = firstGroup; i < len; i += 3) {
+      buffer.write(',');
+      buffer.write(majorRaw.substring(i, i + 3));
+    }
+    major = buffer.toString();
+  }
   final cents = absolute % 100;
-  final fraction = cents == 0 ? '' : '.${cents.toString().padLeft(2, '0')}';
+  final fraction =
+      cents == 0 ? '' : (cents < 10 ? '.0$cents' : '.$cents');
   final sign = minor < 0 ? '−' : (signed && minor > 0 ? '+' : '');
   return '$sign$symbol$major$fraction';
 }
 
 String amountInputText(int minor) {
   final cents = minor % 100;
-  return cents == 0
-      ? '${minor ~/ 100}'
-      : '${minor ~/ 100}.${cents.toString().padLeft(2, '0')}'.replaceFirst(
-        RegExp(r'0$'),
-        '',
-      );
+  if (cents == 0) return '${minor ~/ 100}';
+  if (cents % 10 == 0) return '${minor ~/ 100}.${cents ~/ 10}';
+  return '${minor ~/ 100}.${cents < 10 ? '0$cents' : '$cents'}';
 }
 
 const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日'];
@@ -417,7 +549,8 @@ String dayLabel(DateTime day, DateTime now) {
   return '$prefix${day.month}月${day.day}日 週${weekdayLabels[day.weekday - 1]}';
 }
 
-String twoDigits(int number) => number.toString().padLeft(2, '0');
+String twoDigits(int number) =>
+    number >= 0 && number < 10 ? '0$number' : number.toString().padLeft(2, '0');
 String shortDate(DateTime date) => '${date.month}/${twoDigits(date.day)}';
 String clockText(DateTime date) =>
     '${twoDigits(date.hour)}:${twoDigits(date.minute)}';

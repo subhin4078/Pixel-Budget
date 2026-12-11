@@ -11,6 +11,8 @@ class LedgerSummary {
     }
   }
 
+  LedgerSummary.totals({this.expense = 0, this.income = 0});
+
   int expense = 0;
   int income = 0;
   int get balance => income - expense;
@@ -18,13 +20,22 @@ class LedgerSummary {
 
 Map<DateTime, List<LedgerEntry>> groupByDay(Iterable<LedgerEntry> entries) {
   final groups = <DateTime, List<LedgerEntry>>{};
+  DateTime? lastDay;
+  List<LedgerEntry>? lastBucket;
   for (final entry in entries) {
-    final day = DateTime(
-      entry.occurredAt.year,
-      entry.occurredAt.month,
-      entry.occurredAt.day,
-    );
-    groups.putIfAbsent(day, () => []).add(entry);
+    final occurred = entry.occurredAt;
+    if (lastDay != null &&
+        occurred.year == lastDay.year &&
+        occurred.month == lastDay.month &&
+        occurred.day == lastDay.day) {
+      lastBucket!.add(entry);
+      continue;
+    }
+    final day = DateTime(occurred.year, occurred.month, occurred.day);
+    final bucket = groups.putIfAbsent(day, () => []);
+    bucket.add(entry);
+    lastDay = day;
+    lastBucket = bucket;
   }
   return groups;
 }

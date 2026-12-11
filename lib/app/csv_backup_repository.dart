@@ -36,15 +36,20 @@ String _categoryKey(LedgerCategory category) => jsonEncode([
   category.purpose.name,
 ]);
 
-String _entryKey(LedgerEntry entry) => jsonEncode([
-  entry.type.name,
-  entry.amountMinor,
-  _categoryKey(entry.category),
-  entry.accountId,
-  entry.occurredAt.toIso8601String(),
-  entry.title,
-  entry.note,
-]);
+String _entryKey(
+  LedgerEntry entry,
+  Map<LedgerCategory, String> categoryKeyCache,
+) {
+  final catKey = categoryKeyCache[entry.category] ??= _categoryKey(
+    entry.category,
+  );
+  return '${entry.type.index}|${entry.amountMinor}|'
+      '${catKey.length}:$catKey|'
+      '${entry.accountId.length}:${entry.accountId}|'
+      '${entry.occurredAt.toIso8601String()}|'
+      '${entry.title.length}:${entry.title}|'
+      '${entry.note}';
+}
 
 Map<int, List<TripEntry>> _groupEntries(List<TripEntry> entries) {
   final groups = <int, List<TripEntry>>{};
@@ -112,36 +117,39 @@ CsvImportPlan planCsvImport(CsvBackup existing, CsvBackup incoming) {
   }
   final targets = <String, LedgerCategory>{};
   final newCategories = <LedgerCategory>[];
+  final categoryKeyCache = Map<LedgerCategory, String>.identity();
+  String cachedCategoryKey(LedgerCategory category) =>
+      categoryKeyCache[category] ??= _categoryKey(category);
+  final existingByName = <String, LedgerCategory>{};
+  final existingByTypeAndLabel = <String, LedgerCategory>{};
+  for (final item in existing.categories) {
+    existingByName[item.name] = item;
+    existingByTypeAndLabel['${item.type.name}:${categoryLabelKey(item.label)}'] =
+        item;
+  }
   for (final category in incoming.categories) {
     if (category.customId == null) {
-      final sameId =
-          existing.categories
-              .where((item) => item.name == category.name)
-              .firstOrNull;
-      if (sameId != null && _categoryKey(sameId) == _categoryKey(category)) {
+      final sameId = existingByName[category.name];
+      if (sameId != null &&
+          cachedCategoryKey(sameId) == cachedCategoryKey(category)) {
         targets[category.name] = sameId;
         continue;
       }
     }
     final match =
-        existing.categories
-            .where(
-              (item) =>
-                  item.type == category.type &&
-                  categoryLabelKey(item.label) ==
-                      categoryLabelKey(category.label),
-            )
-            .firstOrNull;
-    if (match != null && _categoryKey(match) != _categoryKey(category)) {
+        existingByTypeAndLabel[
+            '${category.type.name}:${categoryLabelKey(category.label)}'];
+    if (match != null &&
+        cachedCategoryKey(match) != cachedCategoryKey(category)) {
       throw FormatException('種類「${category.label}」與現有種類的用途或圖示設定不同，無法合併。');
     }
     targets[category.name] = match ?? category;
     if (match == null) newCategories.add(category);
   }
   final entries = _newRecords(
-    existing.entries.map(_entryKey),
+    existing.entries.map((entry) => _entryKey(entry, categoryKeyCache)),
     incoming.entries,
-    _entryKey,
+    (entry) => _entryKey(entry, categoryKeyCache),
   );
   final existingTripEntries = _groupEntries(existing.tripEntries);
   final incomingTripEntries = _groupEntries(incoming.tripEntries);
@@ -176,6 +184,9 @@ class CsvBackupRepository {
 
   Future<CsvBackup> _read(DatabaseExecutor db) async {
     final categories = await LedgerRepository.readCategories(db);
+    final categoryMap = {
+      for (final category in categories) category.name: category,
+    };
     final entryRows = await db.query(
       'entries',
       orderBy: 'occurred_at DESC, id DESC',
@@ -192,7 +203,11 @@ class CsvBackupRepository {
       categories: categories,
       entries: [
         for (final row in entryRows)
-          LedgerEntry.fromMap(row, categories: categories),
+          LedgerEntry.fromMap(
+            row,
+            categories: categories,
+            categoryMap: categoryMap,
+          ),
       ],
       trips: [
         for (final row in tripRows)
@@ -227,11 +242,15 @@ class CsvBackupRepository {
           category,
         );
       }
-      for (final entry in plan.entries) {
-        await txn.insert('entries', {
-          ...entry.toMap(),
-          'category': targets[entry.category.name]!.name,
-        });
+      if (plan.entries.isNotEmpty) {
+        final batch = txn.batch();
+        for (final entry in plan.entries) {
+          batch.insert('entries', {
+            ...entry.toMap(),
+            'category': targets[entry.category.name]!.name,
+          });
+        }
+        await batch.commit(noResult: true);
       }
       final tripIds = <int, int>{};
       for (final trip in plan.trips) {
@@ -240,19 +259,24 @@ class CsvBackupRepository {
           'data': trip.encode(),
         });
       }
-      for (final entry in plan.tripEntries) {
-        final sourceTrip = incoming.trips.firstWhere(
-          (trip) => trip.id == entry.tripId,
-        );
-        final resolved =
-            entry.currencyId == baseCurrencyId
-                ? entry
-                : entry.copyWith(exchangeRate: sourceTrip.rateFor(entry));
-        await txn.insert('trip_entries', {
-          'trip_id': tripIds[entry.tripId]!,
-          'occurred_on': dateKey(entry.date),
-          'data': resolved.encode(),
-        });
+      if (plan.tripEntries.isNotEmpty) {
+        final incomingTripsById = {
+          for (final trip in incoming.trips) trip.id!: trip,
+        };
+        final batch = txn.batch();
+        for (final entry in plan.tripEntries) {
+          final sourceTrip = incomingTripsById[entry.tripId]!;
+          final resolved =
+              entry.currencyId == baseCurrencyId
+                  ? entry
+                  : entry.copyWith(exchangeRate: sourceTrip.rateFor(entry));
+          batch.insert('trip_entries', {
+            'trip_id': tripIds[entry.tripId]!,
+            'occurred_on': dateKey(entry.date),
+            'data': resolved.encode(),
+          });
+        }
+        await batch.commit(noResult: true);
       }
       return plan;
     });

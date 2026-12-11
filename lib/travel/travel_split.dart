@@ -18,23 +18,28 @@ class SplitResult {
 /// Fixed shares are taken first; the remainder is divided evenly among the
 /// members without a fixed amount. Odd cents go to the earliest members.
 SplitResult splitAmount(int amountMinor, Map<int, int?> shares) {
-  final fixedTotal = shares.values.fold<int>(0, (sum, v) => sum + (v ?? 0));
-  final auto = [
-    for (final share in shares.entries)
-      if (share.value == null) share.key,
-  ];
+  var fixedTotal = 0;
+  var autoCount = 0;
+  for (final value in shares.values) {
+    if (value == null) {
+      autoCount++;
+    } else {
+      fixedTotal += value;
+    }
+  }
   final remainder = amountMinor - fixedTotal;
-  if (remainder < 0 || (auto.isEmpty && remainder != 0)) {
+  if (remainder < 0 || (autoCount == 0 && remainder != 0)) {
     return SplitResult({
       for (final share in shares.entries) share.key: share.value ?? 0,
     }, unassigned: remainder);
   }
-  final each = auto.isEmpty ? 0 : remainder ~/ auto.length;
-  final extra = auto.isEmpty ? 0 : remainder % auto.length;
+  final each = autoCount == 0 ? 0 : remainder ~/ autoCount;
+  final extra = autoCount == 0 ? 0 : remainder % autoCount;
+  var autoIndex = 0;
   return SplitResult({
     for (final share in shares.entries)
       share.key:
-          share.value ?? each + (auto.indexOf(share.key) < extra ? 1 : 0),
+          share.value ?? each + (autoIndex++ < extra ? 1 : 0),
   });
 }
 
@@ -49,6 +54,13 @@ class MemberBalance {
   int received = 0;
 
   int get net => paid + sent - share - received;
+
+  MemberBalance copy() =>
+      MemberBalance(memberId)
+        ..paid = paid
+        ..share = share
+        ..sent = sent
+        ..received = received;
 }
 
 class Transfer {
@@ -62,41 +74,84 @@ class TripSummary {
   TripSummary(Trip trip, Iterable<TripEntry> entries)
     : balances = {
         for (final member in trip.members) member.id: MemberBalance(member.id),
+      },
+      _memberOrder = {
+        for (var i = 0; i < trip.members.length; i++) trip.members[i].id: i,
+      },
+      _currencyRates = {
+        for (final currency in trip.currencies)
+          currency.id: currency.rate ?? 1.0,
       } {
-    final memberOrder = {
-      for (var i = 0; i < trip.members.length; i++) trip.members[i].id: i,
-    };
     for (final entry in entries) {
-      final converted = (entry.amountMinor * trip.rateFor(entry)).round();
-      if (!entry.isRepayment) {
-        totalSpent += converted;
-        expenseCount++;
-      }
-      if (entry.settled) continue;
-      final split = splitAmount(entry.amountMinor, entry.shares);
-      if (!split.valid) continue;
-      final payer = _balance(entry.payerId);
-      final shares = _convertedShares(
-        split.shares,
-        entry.amountMinor,
-        converted,
-        memberOrder,
-      );
-      for (final share in shares.entries) {
-        final value = share.value;
-        if (entry.isRepayment) {
-          payer.sent += value;
-          _balance(share.key).received += value;
-        } else {
-          payer.paid += value;
-          _balance(share.key).share += value;
-        }
-      }
+      _applyEntry(entry, _memberOrder, _currencyRates, 1);
     }
     transfers = settle(balances.values);
   }
 
+  TripSummary._clone(TripSummary source)
+    : balances = {
+        for (final item in source.balances.entries) item.key: item.value.copy(),
+      },
+      _memberOrder = source._memberOrder,
+      _currencyRates = source._currencyRates,
+      totalSpent = source.totalSpent,
+      expenseCount = source.expenseCount;
+
+  TripSummary withEntryDelta(
+    Trip trip,
+    TripEntry entry,
+    int sign, {
+    TripEntry? addEntry,
+  }) {
+    final next = TripSummary._clone(this);
+    next._applyEntry(entry, next._memberOrder, next._currencyRates, sign);
+    if (addEntry != null) {
+      next._applyEntry(addEntry, next._memberOrder, next._currencyRates, 1);
+    }
+    next.transfers = settle(next.balances.values);
+    return next;
+  }
+
+  void _applyEntry(
+    TripEntry entry,
+    Map<int, int> memberOrder,
+    Map<int, double> currencyRates,
+    int sign,
+  ) {
+    final rate =
+        entry.currencyId == baseCurrencyId
+            ? 1.0
+            : (entry.exchangeRate ?? currencyRates[entry.currencyId] ?? 1.0);
+    final converted = (entry.amountMinor * rate).round();
+    if (!entry.isRepayment) {
+      totalSpent += converted * sign;
+      expenseCount += sign;
+    }
+    if (entry.settled) return;
+    final split = splitAmount(entry.amountMinor, entry.shares);
+    if (!split.valid) return;
+    final payer = _balance(entry.payerId);
+    final shares = _convertedShares(
+      split.shares,
+      entry.amountMinor,
+      converted,
+      memberOrder,
+    );
+    for (final share in shares.entries) {
+      final value = share.value * sign;
+      if (entry.isRepayment) {
+        payer.sent += value;
+        _balance(share.key).received += value;
+      } else {
+        payer.paid += value;
+        _balance(share.key).share += value;
+      }
+    }
+  }
+
   final Map<int, MemberBalance> balances;
+  final Map<int, int> _memberOrder;
+  final Map<int, double> _currencyRates;
   int totalSpent = 0;
   int expenseCount = 0;
   late final List<Transfer> transfers;
@@ -114,6 +169,29 @@ Map<int, int> _convertedShares(
 ) {
   if (original == converted) return shares;
   final result = <int, int>{};
+  if (original <= 90000000 && converted <= 90000000) {
+    final remainders = <({int id, int value})>[];
+    var remaining = converted;
+    for (final share in shares.entries) {
+      final weighted = share.value * converted;
+      final whole = weighted ~/ original;
+      result[share.key] = whole;
+      remaining -= whole;
+      remainders.add((id: share.key, value: weighted % original));
+    }
+    remainders.sort((a, b) {
+      final byRemainder = b.value.compareTo(a.value);
+      if (byRemainder != 0) return byRemainder;
+      final byMember = (memberOrder[a.id] ?? memberOrder.length).compareTo(
+        memberOrder[b.id] ?? memberOrder.length,
+      );
+      return byMember == 0 ? a.id.compareTo(b.id) : byMember;
+    });
+    for (final share in remainders.take(remaining)) {
+      result[share.id] = result[share.id]! + 1;
+    }
+    return result;
+  }
   final remainders = <({int id, BigInt value})>[];
   final total = BigInt.from(converted);
   final divisor = BigInt.from(original);

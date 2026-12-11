@@ -57,7 +57,8 @@ class TripCurrency {
   /// Default base-currency value of one unit. Entries can override this rate.
   final double? rate;
 
-  String get code => label.trim().split(RegExp(r'[\s(（]')).first.toUpperCase();
+  static final _codeSeparator = RegExp(r'[\s(（]');
+  String get code => label.trim().split(_codeSeparator).first.toUpperCase();
   String get symbol => _symbol ?? currencySymbol(code);
   bool get isCustom => _symbol != null || !commonCurrencies.contains(label);
 
@@ -126,10 +127,13 @@ class Trip {
   );
   List<TripCurrency> get allCurrencies => [base, ...currencies];
 
-  TripCurrency currency(int id) => allCurrencies.firstWhere(
-    (currency) => currency.id == id,
-    orElse: () => base,
-  );
+  TripCurrency currency(int id) {
+    if (id == baseCurrencyId) return base;
+    for (final currency in currencies) {
+      if (currency.id == id) return currency;
+    }
+    return base;
+  }
 
   double rateFor(TripEntry entry) =>
       entry.currencyId == baseCurrencyId

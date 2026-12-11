@@ -8,20 +8,41 @@ class LedgerRepository {
   final AppDatabase _database;
   AppDatabase get database => _database;
   List<LedgerCategory> _categories = List.of(LedgerCategory.values);
+  List<LedgerCategory> _unmodifiableCategories = List.unmodifiable(
+    LedgerCategory.values,
+  );
+  Map<String, LedgerCategory> _categoriesByName = {
+    for (final category in LedgerCategory.values) category.name: category,
+  };
   Map<String, int> _categoryOrder = {};
+  Map<String, int> _unmodifiableCategoryOrder = const {};
   final Map<EntryType, String> _lastCategories = {};
-  Map<String, int> get categoryOrder => Map.unmodifiable(_categoryOrder);
-  List<LedgerCategory> get categories => List.unmodifiable(_categories);
+  Map<String, int> get categoryOrder => _unmodifiableCategoryOrder;
+  List<LedgerCategory> get categories => _unmodifiableCategories;
+  Map<String, LedgerCategory> get categoriesByName => _categoriesByName;
 
-  LedgerCategory? lastCategory(EntryType type) =>
-      _categories
-          .where(
-            (category) =>
-                category.name == _lastCategories[type] &&
-                category.type == type &&
-                category.visible,
-          )
-          .firstOrNull;
+  void _setCategories(List<LedgerCategory> next) {
+    _categories = next;
+    _unmodifiableCategories = List.unmodifiable(next);
+    _categoriesByName = {
+      for (final category in next) category.name: category,
+    };
+  }
+
+  void _setCategoryOrder(Map<String, int> next) {
+    _categoryOrder = next;
+    _unmodifiableCategoryOrder = Map.unmodifiable(next);
+  }
+
+  LedgerCategory? lastCategory(EntryType type) {
+    final name = _lastCategories[type];
+    if (name == null) return null;
+    final category = _categoriesByName[name];
+    if (category != null && category.type == type && category.visible) {
+      return category;
+    }
+    return null;
+  }
 
   Future<void> rememberCategory(LedgerCategory category) async {
     final previous = _lastCategories[category.type];
@@ -60,7 +81,7 @@ class LedgerRepository {
 
   Future<void> open() async {
     final db = await _database.open();
-    _categories = await readCategories(db);
+    _setCategories(await readCategories(db));
     final defaults = await db.query('entry_defaults');
     _lastCategories
       ..clear()
@@ -73,10 +94,10 @@ class LedgerRepository {
         ),
       );
     final order = await db.query('category_order');
-    _categoryOrder = {
+    _setCategoryOrder({
       for (final row in order)
         row['category'] as String: row['position'] as int,
-    };
+    });
   }
 
   Future<void> saveCategoryOrder(List<String> names) async {
@@ -89,10 +110,10 @@ class LedgerRepository {
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
-    _categoryOrder = {
+    _setCategoryOrder({
       ..._categoryOrder,
       for (var i = 0; i < names.length; i++) names[i]: i,
-    };
+    });
   }
 
   Future<List<LedgerEntry>> readAll() async {
@@ -101,8 +122,15 @@ class LedgerRepository {
       'entries',
       orderBy: 'occurred_at DESC, id DESC',
     );
+    final categoryMap = _categoriesByName;
     return rows
-        .map((row) => LedgerEntry.fromMap(row, categories: _categories))
+        .map(
+          (row) => LedgerEntry.fromMap(
+            row,
+            categories: _categories,
+            categoryMap: categoryMap,
+          ),
+        )
         .toList(growable: false);
   }
 
@@ -129,7 +157,7 @@ class LedgerRepository {
         ),
       ),
     );
-    _categories = [..._categories, category];
+    _setCategories([..._categories, category]);
     return category;
   }
 
@@ -174,9 +202,9 @@ class LedgerRepository {
         whereArgs: [category.name],
       );
     });
-    _categories = [
+    _setCategories([
       for (final item in _categories) item == category ? category : item,
-    ];
+    ]);
   }
 
   Future<LedgerEntry> insert(LedgerEntry entry, {bool restored = false}) async {
@@ -219,7 +247,11 @@ class LedgerRepository {
           whereArgs: [id],
         );
         if (rows.isEmpty) return null;
-        final entry = LedgerEntry.fromMap(rows.single, categories: _categories);
+        final entry = LedgerEntry.fromMap(
+          rows.single,
+          categories: _categories,
+          categoryMap: _categoriesByName,
+        );
         return _event(
           undoAdded ? ActivityAction.undone : ActivityAction.deleted,
           entry,

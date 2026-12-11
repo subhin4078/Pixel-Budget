@@ -22,24 +22,72 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _tab = 0;
+  final _resumeTick = ValueNotifier<int>(0);
+  late Listenable _homeListenable;
+  late List<Widget> _pages;
+
+  void _initPages() {
+    _homeListenable = Listenable.merge([
+      widget.ledger,
+      widget.travel,
+      _resumeTick,
+    ]);
+    _pages = [
+      ListenableBuilder(
+        listenable: _homeListenable,
+        builder:
+            (context, _) => HomePage(
+              controller: widget.ledger,
+              travel: widget.travel,
+              activityLog: widget.ledger.repository.database.activityLog,
+              onOpenTrip: (trip) => openTrip(context, widget.travel, trip),
+              onAdd: _add,
+            ),
+      ),
+      ListenableBuilder(
+        listenable: widget.ledger,
+        builder:
+            (context, _) => RecordsPage(controller: widget.ledger, onAdd: _add),
+      ),
+      ListenableBuilder(
+        listenable: widget.ledger,
+        builder: (context, _) => StatisticsPage(controller: widget.ledger),
+      ),
+      ListenableBuilder(
+        listenable: widget.travel,
+        builder: (context, _) => TravelPage(travel: widget.travel),
+      ),
+    ];
+  }
 
   @override
   void initState() {
     super.initState();
+    _initPages();
     WidgetsBinding.instance.addObserver(this);
     unawaited(NotificationShortcuts.listen(_handleShortcut));
+  }
+
+  @override
+  void didUpdateWidget(covariant AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ledger != widget.ledger ||
+        oldWidget.travel != widget.travel) {
+      _initPages();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NotificationShortcuts.stopListening();
+    _resumeTick.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) setState(() {});
+    if (state == AppLifecycleState.resumed) _resumeTick.value++;
   }
 
   void _select(int tab) {
@@ -82,25 +130,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
     child: Scaffold(
       extendBody: true,
-      body: ListenableBuilder(
-        listenable: Listenable.merge([widget.ledger, widget.travel]),
-        builder:
-            (context, _) => IndexedStack(
-              index: _tab,
-              children: [
-                HomePage(
-                  controller: widget.ledger,
-                  travel: widget.travel,
-                  activityLog: widget.ledger.repository.database.activityLog,
-                  onOpenTrip: (trip) => openTrip(context, widget.travel, trip),
-                  onAdd: _add,
-                ),
-                RecordsPage(controller: widget.ledger, onAdd: _add),
-                StatisticsPage(controller: widget.ledger),
-                TravelPage(travel: widget.travel),
-              ],
-            ),
-      ),
+      body: IndexedStack(index: _tab, children: _pages),
       bottomNavigationBar: _BottomNavigation(
         selected: _tab,
         onSelected: _select,

@@ -100,18 +100,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final amounts = <LedgerCategory, int>{};
-    for (final entry in widget.controller.forMonth(
+    final amounts = widget.controller.categoryAmountsForMonth(
       widget.controller.selectedMonth,
-    )) {
-      if (entry.type == _type) {
-        amounts.update(
-          entry.category,
-          (amount) => amount + entry.amountMinor,
-          ifAbsent: () => entry.amountMinor,
-        );
-      }
-    }
+      _type,
+    );
     final groupExpenses = _type == EntryType.expense;
     final sorted = orderedCategoryAmounts(
       amounts,

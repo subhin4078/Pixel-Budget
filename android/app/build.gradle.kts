@@ -46,6 +46,8 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             // Uses android/key.properties when present; falls back to debug keys for local builds.
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")

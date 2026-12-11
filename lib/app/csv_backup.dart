@@ -49,177 +49,337 @@ const csvBackupColumns = [
 ];
 
 // CSV quoting does not prevent spreadsheet formulas; escape text reversibly.
-final _formulaPrefix = RegExp(r'^[\t\r\n ]*[=+\-@]');
+final _customCategoryIdPattern = RegExp(r'^custom_([1-9][0-9]*)$');
+final _threeDecimalsPattern = RegExp(r'^\d+\.\d{3,}$');
 
-String _csvCell(String value) {
-  if (value.startsWith("'") || _formulaPrefix.hasMatch(value)) {
-    value = "'$value";
+bool _needsFormulaEscape(String value) {
+  final len = value.length;
+  if (len == 0) return false;
+  final first = value.codeUnitAt(0);
+  if (first == 0x27) return true; // '
+  var i = 0;
+  while (i < len) {
+    final c = value.codeUnitAt(i);
+    if (c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A) {
+      i++;
+    } else {
+      return c == 0x3D || c == 0x2B || c == 0x2D || c == 0x40; // = + - @
+    }
   }
-  return '"${value.replaceAll('"', '""')}"';
+  return false;
+}
+
+void _writeCsvCell(StringBuffer output, String value) {
+  if (value.isEmpty) {
+    output.write('""');
+    return;
+  }
+  output.write('"');
+  if (_needsFormulaEscape(value)) output.write("'");
+  if (value.contains('"')) {
+    output.write(value.replaceAll('"', '""'));
+  } else {
+    output.write(value);
+  }
+  output.write('"');
 }
 
 String _csvText(String value) {
-  if (value.startsWith("'")) {
+  if (value.isNotEmpty && value.codeUnitAt(0) == 0x27) {
     final rest = value.substring(1);
-    if (rest.startsWith("'") || _formulaPrefix.hasMatch(rest)) return rest;
+    if (_needsFormulaEscape(rest)) return rest;
   }
   return value;
 }
 
-String _decimal(int minor) =>
-    '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
+String _decimal(int minor) {
+  final cents = minor % 100;
+  return cents < 10 ? '${minor ~/ 100}.0$cents' : '${minor ~/ 100}.$cents';
+}
 
 Uint8List encodeCsvBackup(CsvBackup backup) {
   final output = StringBuffer('\uFEFF');
-  output.write('${csvBackupColumns.map(_csvCell).join(',')}\r\n');
-  void row(Map<String, String> values) {
-    output.write(
-      csvBackupColumns
-          .map((column) => _csvCell(values[column] ?? ''))
-          .join(','),
-    );
+  for (var i = 0; i < csvBackupColumns.length; i++) {
+    if (i > 0) output.write(',');
+    _writeCsvCell(output, csvBackupColumns[i]);
+  }
+  output.write('\r\n');
+
+  void writeRow({
+    String dataType = '',
+    String id = '',
+    String tripId = '',
+    String recordId = '',
+    String date = '',
+    String entryType = '',
+    String name = '',
+    String amount = '',
+    String categoryId = '',
+    String category = '',
+    String purpose = '',
+    String icon = '',
+    String color = '',
+    String account = '',
+    String note = '',
+    String baseCurrency = '',
+    String currencyId = '',
+    String currency = '',
+    String rate = '',
+    String memberId = '',
+    String memberName = '',
+    String animalIcon = '',
+    String payerId = '',
+    String settled = '',
+    String visible = '',
+    String currencySymbol = '',
+  }) {
+    _writeCsvCell(output, dataType);
+    output.write(',');
+    _writeCsvCell(output, id);
+    output.write(',');
+    _writeCsvCell(output, tripId);
+    output.write(',');
+    _writeCsvCell(output, recordId);
+    output.write(',');
+    _writeCsvCell(output, date);
+    output.write(',');
+    _writeCsvCell(output, entryType);
+    output.write(',');
+    _writeCsvCell(output, name);
+    output.write(',');
+    _writeCsvCell(output, amount);
+    output.write(',');
+    _writeCsvCell(output, categoryId);
+    output.write(',');
+    _writeCsvCell(output, category);
+    output.write(',');
+    _writeCsvCell(output, purpose);
+    output.write(',');
+    _writeCsvCell(output, icon);
+    output.write(',');
+    _writeCsvCell(output, color);
+    output.write(',');
+    _writeCsvCell(output, account);
+    output.write(',');
+    _writeCsvCell(output, note);
+    output.write(',');
+    _writeCsvCell(output, baseCurrency);
+    output.write(',');
+    _writeCsvCell(output, currencyId);
+    output.write(',');
+    _writeCsvCell(output, currency);
+    output.write(',');
+    _writeCsvCell(output, rate);
+    output.write(',');
+    _writeCsvCell(output, memberId);
+    output.write(',');
+    _writeCsvCell(output, memberName);
+    output.write(',');
+    _writeCsvCell(output, animalIcon);
+    output.write(',');
+    _writeCsvCell(output, payerId);
+    output.write(',');
+    _writeCsvCell(output, settled);
+    output.write(',');
+    _writeCsvCell(output, visible);
+    output.write(',');
+    _writeCsvCell(output, currencySymbol);
     output.write('\r\n');
   }
 
   for (final category in backup.categories) {
-    row({
-      '資料類型': '種類',
-      '識別碼': category.name,
-      '名稱': category.label,
-      '收支類型': category.type == EntryType.expense ? '支出' : '收入',
-      '用途': category.type == EntryType.expense ? category.purpose.label : '',
-      '圖示': category.icon,
-      '顏色': category.colorValue.toRadixString(16).padLeft(8, '0').toUpperCase(),
-      '顯示': category.visible ? '是' : '否',
-    });
+    writeRow(
+      dataType: '種類',
+      id: category.name,
+      name: category.label,
+      entryType: category.type == EntryType.expense ? '支出' : '收入',
+      purpose: category.type == EntryType.expense ? category.purpose.label : '',
+      icon: category.icon,
+      color:
+          category.colorValue.toRadixString(16).padLeft(8, '0').toUpperCase(),
+      visible: category.visible ? '是' : '否',
+    );
   }
   for (final entry in backup.entries) {
-    row({
-      '資料類型': '個人帳目',
-      '識別碼': '${entry.id ?? ''}',
-      '日期': entry.occurredAt.toIso8601String(),
-      '收支類型': entry.type == EntryType.expense ? '支出' : '收入',
-      '名稱': entry.title,
-      '金額': _decimal(entry.amountMinor),
-      '種類識別碼': entry.category.name,
-      '種類': entry.category.label,
-      '用途': entry.type == EntryType.expense ? entry.category.purpose.label : '',
-      '帳戶': entry.accountId,
-      '備註': entry.note,
-    });
+    writeRow(
+      dataType: '個人帳目',
+      id: entry.id == null ? '' : '${entry.id}',
+      date: entry.occurredAt.toIso8601String(),
+      entryType: entry.type == EntryType.expense ? '支出' : '收入',
+      name: entry.title,
+      amount: _decimal(entry.amountMinor),
+      categoryId: entry.category.name,
+      category: entry.category.label,
+      purpose:
+          entry.type == EntryType.expense ? entry.category.purpose.label : '',
+      account: entry.accountId,
+      note: entry.note,
+    );
   }
   for (final trip in backup.trips) {
     final tripId = '${trip.id}';
-    row({
-      '資料類型': '旅程',
-      '識別碼': tripId,
-      '名稱': trip.name,
-      '日期': trip.createdAt.toIso8601String(),
-      '主貨幣': trip.baseCurrency,
-      '貨幣符號': trip.baseSymbol ?? '',
-    });
+    writeRow(
+      dataType: '旅程',
+      id: tripId,
+      name: trip.name,
+      date: trip.createdAt.toIso8601String(),
+      baseCurrency: trip.baseCurrency,
+      currencySymbol: trip.baseSymbol ?? '',
+    );
     for (final member in trip.members) {
-      row({
-        '資料類型': '同行成員',
-        '旅程識別碼': tripId,
-        '成員識別碼': '${member.id}',
-        '成員姓名': member.name,
-        '動物圖示': member.animalIcon ?? '',
-      });
+      writeRow(
+        dataType: '同行成員',
+        tripId: tripId,
+        memberId: '${member.id}',
+        memberName: member.name,
+        animalIcon: member.animalIcon ?? '',
+      );
     }
     for (final currency in trip.allCurrencies) {
-      row({
-        '資料類型': '旅程貨幣',
-        '旅程識別碼': tripId,
-        '貨幣識別碼': '${currency.id}',
-        '貨幣': currency.label,
-        '匯率': currency.rate?.toString() ?? '',
-        '貨幣符號': currency.isCustom ? currency.symbol : '',
-      });
+      writeRow(
+        dataType: '旅程貨幣',
+        tripId: tripId,
+        currencyId: '${currency.id}',
+        currency: currency.label,
+        rate: currency.rate?.toString() ?? '',
+        currencySymbol: currency.isCustom ? currency.symbol : '',
+      );
     }
   }
   for (final entry in backup.tripEntries) {
-    row({
-      '資料類型': '旅程帳目',
-      '識別碼': '${entry.id}',
-      '旅程識別碼': '${entry.tripId}',
-      '日期': dateKey(entry.date),
-      '名稱': entry.title,
-      '收支類型': entry.isRepayment ? '還款' : '支出',
-      '金額': _decimal(entry.amountMinor),
-      '付款人識別碼': '${entry.payerId}',
-      '貨幣識別碼': '${entry.currencyId}',
-      '匯率': entry.exchangeRate?.toString() ?? '',
-      '已結清': entry.settled ? '是' : '否',
-    });
+    final tripId = '${entry.tripId}';
+    final entryId = '${entry.id}';
+    writeRow(
+      dataType: '旅程帳目',
+      id: entryId,
+      tripId: tripId,
+      date: dateKey(entry.date),
+      name: entry.title,
+      entryType: entry.isRepayment ? '還款' : '支出',
+      amount: _decimal(entry.amountMinor),
+      payerId: '${entry.payerId}',
+      currencyId: '${entry.currencyId}',
+      rate: entry.exchangeRate?.toString() ?? '',
+      settled: entry.settled ? '是' : '否',
+    );
     for (final share in entry.shares.entries) {
-      row({
-        '資料類型': '分擔',
-        '旅程識別碼': '${entry.tripId}',
-        '記錄識別碼': '${entry.id}',
-        '成員識別碼': '${share.key}',
-        '金額': share.value == null ? '' : _decimal(share.value!),
-      });
+      writeRow(
+        dataType: '分擔',
+        tripId: tripId,
+        recordId: entryId,
+        memberId: '${share.key}',
+        amount: share.value == null ? '' : _decimal(share.value!),
+      );
     }
   }
   return Uint8List.fromList(utf8.encode(output.toString()));
 }
 
 List<List<String>> _csvRows(String input) {
-  if (input.startsWith('\uFEFF')) input = input.substring(1);
+  final len = input.length;
+  var i = (len > 0 && input.codeUnitAt(0) == 0xFEFF) ? 1 : 0;
   final rows = <List<String>>[];
   var row = <String>[];
-  var cell = StringBuffer();
+  var rowHasNonEmpty = false;
+  StringBuffer? escapedBuf;
+  var segStart = i;
+  var hasCellText = false;
   var quoted = false;
   var closed = false;
+  String? closedText;
+
+  void addCell(String raw) {
+    final value = raw.isEmpty ? '' : _csvText(raw);
+    if (!rowHasNonEmpty && value.trim().isNotEmpty) rowHasNonEmpty = true;
+    row.add(value);
+  }
+
   void finishCell() {
-    row.add(_csvText(cell.toString()));
-    cell = StringBuffer();
-    closed = false;
+    if (closed) {
+      addCell(closedText!);
+      closedText = null;
+      closed = false;
+    } else if (hasCellText) {
+      addCell(input.substring(segStart, i));
+      hasCellText = false;
+    } else {
+      row.add('');
+    }
   }
 
   void finishRow() {
     finishCell();
-    if (row.any((value) => value.trim().isNotEmpty)) rows.add(row);
-    row = [];
+    if (rowHasNonEmpty) rows.add(row);
+    row = <String>[];
+    rowHasNonEmpty = false;
   }
 
-  for (var i = 0; i < input.length; i++) {
-    final char = input[i];
+  while (i < len) {
+    final code = input.codeUnitAt(i);
     if (quoted) {
-      if (char == '"') {
-        if (i + 1 < input.length && input[i + 1] == '"') {
-          cell.write('"');
-          i++;
-        } else {
-          quoted = false;
-          closed = true;
+      if (code == 0x22) {
+        if (i + 1 < len && input.codeUnitAt(i + 1) == 0x22) {
+          escapedBuf ??= StringBuffer();
+          if (i > segStart) escapedBuf.write(input.substring(segStart, i));
+          escapedBuf.write('"');
+          i += 2;
+          segStart = i;
+          continue;
         }
-      } else {
-        cell.write(char);
+        if (escapedBuf != null) {
+          if (i > segStart) escapedBuf.write(input.substring(segStart, i));
+          closedText = escapedBuf.toString();
+          escapedBuf = null;
+        } else {
+          closedText = i > segStart ? input.substring(segStart, i) : '';
+        }
+        quoted = false;
+        closed = true;
       }
-    } else if (char == ',') {
+      i++;
+    } else if (code == 0x2C) {
       finishCell();
-    } else if (char == '\r' || char == '\n') {
+      i++;
+      segStart = i;
+    } else if (code == 0x0D || code == 0x0A) {
       finishRow();
-      if (char == '\r' && i + 1 < input.length && input[i + 1] == '\n') i++;
-    } else if (char == '"' && cell.isEmpty && !closed) {
+      if (code == 0x0D && i + 1 < len && input.codeUnitAt(i + 1) == 0x0A) {
+        i += 2;
+      } else {
+        i++;
+      }
+      segStart = i;
+    } else if (code == 0x22 && !hasCellText && !closed) {
       quoted = true;
+      i++;
+      segStart = i;
     } else {
-      if (closed || char == '"') throw const FormatException('CSV 引號格式不正確。');
-      cell.write(char);
+      if (closed || code == 0x22) {
+        throw const FormatException('CSV 引號格式不正確。');
+      }
+      if (!hasCellText) {
+        hasCellText = true;
+        segStart = i;
+      }
+      i++;
     }
   }
   if (quoted) throw const FormatException('CSV 有未結束的引號。');
-  if (cell.isNotEmpty || row.isNotEmpty || closed) finishRow();
+  if (hasCellText || row.isNotEmpty || closed) finishRow();
   return rows;
 }
 
 class _CsvRow {
-  const _CsvRow(this.number, this.values);
+  const _CsvRow(this.number, this.cells, this.columns);
   final int number;
-  final Map<String, String> values;
-  String operator [](String column) => values[column]!;
+  final List<String> cells;
+  final Map<String, int> columns;
+  String operator [](String column) => cells[columns[column]!];
+  String? optional(String column) {
+    final index = columns[column];
+    return index == null ? null : cells[index];
+  }
+
   Never fail(String message) => throw FormatException('第 $number 筆資料：$message');
 
   String requiredText(String column) {
@@ -240,7 +400,7 @@ class _CsvRow {
     final text = this['金額'].trim();
     final value = parseAmountMinor(text);
     if (value == null) {
-      if (RegExp(r'^\d+\.\d{3,}$').hasMatch(text)) fail('最多兩位小數');
+      if (_threeDecimalsPattern.hasMatch(text)) fail('最多兩位小數');
       final numeric = num.tryParse(text);
       if (numeric != null && numeric > maxAmountMinor / 100) fail('金額超出上限');
       if (!allowZero && numeric != null && numeric <= 0) fail('金額須大於 0');
@@ -261,6 +421,8 @@ class _CsvRow {
 
   DateTime date() {
     final text = this['日期'].trim();
+    final fast = tryParseCanonicalLocalIsoDateTime(text);
+    if (fast != null) return fast;
     final value = DateTime.tryParse(text);
     if (value == null ||
         (dateKey(value) != text && value.toIso8601String() != text)) {
@@ -280,29 +442,35 @@ CsvBackup decodeCsvBackup(Uint8List bytes) {
   final table = _csvRows(text);
   if (table.isEmpty) throw const FormatException('CSV 是空白檔案。');
   final header = table.first;
-  if (header.toSet().length != header.length ||
-      csvBackupColumns.any(
-        (column) =>
-            column != '動物圖示' &&
-            column != '顯示' &&
-            column != '貨幣符號' &&
-            !header.contains(column),
-      )) {
+  final headerIndex = <String, int>{};
+  for (var c = 0; c < header.length; c++) {
+    if (headerIndex.containsKey(header[c])) {
+      throw const FormatException('CSV 欄位不符，請選擇由像素記帳匯出的 CSV。');
+    }
+    headerIndex[header[c]] = c;
+  }
+  if (csvBackupColumns.any(
+    (column) =>
+        column != '動物圖示' &&
+        column != '顯示' &&
+        column != '貨幣符號' &&
+        !headerIndex.containsKey(column),
+  )) {
     throw const FormatException('CSV 欄位不符，請選擇由像素記帳匯出的 CSV。');
   }
   final groups = <String, List<_CsvRow>>{
     for (final type in ['種類', '個人帳目', '旅程', '同行成員', '旅程貨幣', '旅程帳目', '分擔'])
       type: [],
   };
+  final dataTypeCol = headerIndex['資料類型']!;
   for (var i = 1; i < table.length; i++) {
-    if (table[i].length != header.length) {
+    final cells = table[i];
+    if (cells.length != header.length) {
       throw FormatException('第 ${i + 1} 筆資料的欄位數目不符。');
     }
-    final row = _CsvRow(i + 1, {
-      for (var c = 0; c < header.length; c++) header[c]: table[i][c],
-    });
-    final group = groups[row['資料類型']];
-    if (group == null) row.fail('未知資料類型「${row['資料類型']}」。');
+    final row = _CsvRow(i + 1, cells, headerIndex);
+    final group = groups[cells[dataTypeCol]];
+    if (group == null) row.fail('未知資料類型「${cells[dataTypeCol]}」。');
     group.add(row);
   }
   final categories = {
@@ -318,7 +486,7 @@ CsvBackup decodeCsvBackup(Uint8List bytes) {
     final id = row.requiredText('識別碼');
     if (!seenCategories.add(id)) row.fail('種類識別碼重複。');
     final builtin = categories[id];
-    final match = RegExp(r'^custom_([1-9][0-9]*)$').firstMatch(id);
+    final match = _customCategoryIdPattern.firstMatch(id);
     final type = switch (row['收支類型']) {
       '支出' => EntryType.expense,
       '收入' => EntryType.income,
@@ -339,7 +507,7 @@ CsvBackup decodeCsvBackup(Uint8List bytes) {
       row.fail('種類顏色格式不正確。');
     }
     if (!validIcons.contains(row['圖示'])) row.fail('找不到種類圖示「${row['圖示']}」。');
-    final visible = switch (row.values['顯示']) {
+    final visible = switch (row.optional('顯示')) {
       '是' => true,
       '否' => false,
       null => builtin?.visible ?? true,
@@ -418,7 +586,7 @@ CsvBackup decodeCsvBackup(Uint8List bytes) {
     final id = row.id('成員識別碼');
     final map = members.putIfAbsent(tripId, () => {});
     if (map.containsKey(id)) row.fail('同行成員識別碼重複。');
-    final icon = row.values['動物圖示'];
+    final icon = row.optional('動物圖示');
     map[id] = TripMember(
       id: id,
       name: row.requiredText('成員姓名'),
@@ -431,7 +599,7 @@ CsvBackup decodeCsvBackup(Uint8List bytes) {
     final id = row.id('貨幣識別碼', allowZero: true);
     final map = currencies.putIfAbsent(tripId, () => {});
     if (map.containsKey(id)) row.fail('旅程貨幣識別碼重複。');
-    final symbol = (row.values['貨幣符號'] ?? '').trim();
+    final symbol = (row.optional('貨幣符號') ?? '').trim();
     final currency = TripCurrency.fromJson({
       'id': id,
       'label': row.requiredText('貨幣'),
@@ -455,7 +623,7 @@ CsvBackup decodeCsvBackup(Uint8List bytes) {
             .toList() ??
         [];
     final base = row.requiredText('主貨幣');
-    final baseSymbol = (row.values['貨幣符號'] ?? '').trim();
+    final baseSymbol = (row.optional('貨幣符號') ?? '').trim();
     final trip = Trip(
       id: item.key,
       name: row.requiredText('名稱'),

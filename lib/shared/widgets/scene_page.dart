@@ -32,41 +32,41 @@ class _SceneSpec {
 
 const _scenes = {
   SceneKind.home: _SceneSpec(
-    '01-home-scrapbook.png',
+    '01-home-scrapbook.webp',
     focusX: -590,
-    foreground: 'home-character-foreground.png',
+    foreground: 'home-character-foreground.webp',
     person: Rect.fromLTWH(21.6, 5.4, 519.8, 292.6),
   ),
   SceneKind.records: _SceneSpec(
-    '03-records-desk.png',
+    '03-records-desk.webp',
     focusX: -890,
-    foreground: 'records-character-foreground.png',
+    foreground: 'records-character-foreground.webp',
     person: Rect.fromLTWH(89.2, 43.3, 446.4, 251.2),
   ),
   SceneKind.statistics: _SceneSpec(
-    '04-stats-observatory.png',
+    '04-stats-observatory.webp',
     focusX: -727,
-    foreground: 'stats-character-foreground.png',
+    foreground: 'stats-character-foreground.webp',
     person: Rect.fromLTWH(104.1, 66.2, 412.4, 232.1),
   ),
   SceneKind.travel: _SceneSpec(
-    '05-travel-platform.png',
+    '05-travel-platform.webp',
     focusX: -300,
     imageLeft: -40,
-    foreground: 'travel-character-foreground.png',
+    foreground: 'travel-character-foreground.webp',
     person: Rect.fromLTWH(28.4, 16.9, 507.7, 285.8),
   ),
   SceneKind.trip: _SceneSpec(
-    '06-travel-terrace.png',
+    '06-travel-terrace.webp',
     focusX: -500,
     imageLeft: -150,
-    foreground: 'travel-terrace-character-foreground.png',
+    foreground: 'travel-terrace-character-foreground.webp',
     person: Rect.fromLTWH(95.0, 55.5, 428.3, 241.5),
   ),
   SceneKind.settings: _SceneSpec(
-    '02-add-corridor.png',
+    '02-add-corridor.webp',
     focusX: -350,
-    foreground: 'add-character-foreground.png',
+    foreground: 'add-character-foreground.webp',
     person: Rect.fromLTWH(30, 35, 479, 270),
   ),
 };
