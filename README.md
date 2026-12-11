@@ -5,7 +5,7 @@
 **Offline-first pixel-art personal ledger & travel bill-splitting Flutter Android app**  
 **結合像素插畫場景、分層玻璃卡片與多幣別旅遊分帳的離線 Android 記帳 App**
 
-[English](#english) · [繁體中文](#繁體中文) · [Download APK (v1.1.0)](https://github.com/subhin4078/Pixel-Budget/releases/latest)
+[English](#english) · [繁體中文](#繁體中文)
 
 </div>
 
