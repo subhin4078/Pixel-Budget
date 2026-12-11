@@ -28,7 +28,7 @@ class _SettingsPageState extends State<SettingsPage>
   bool _permissionNeeded = false;
   String? _error;
   bool _transferring = false;
-  static const _fallbackVersion = '1.1.0';
+  static const _fallbackVersion = '1.2.0';
   late final _backup = CsvBackupRepository(widget.ledger.repository.database);
   late final Future<String> _version = _loadVersion();
 

@@ -3,7 +3,7 @@ description: 像素記帳 / Pixel Budget — Offline-first pixel-art personal le
 publish_to: none
 repository: https://github.com/subhin4078/Pixel-Budget
 issue_tracker: https://github.com/subhin4078/Pixel-Budget/issues
-version: 1.1.0+2
+version: 1.2.0+3
 environment:
   sdk: '>=3.7.0 <4.0.0'
 dependencies:
